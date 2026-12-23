@@ -206,6 +206,32 @@ function notes(target) {
   main.querySelectorAll("[data-go]").forEach(b => b.onclick = () => $(b.dataset.go).scrollIntoView());
   if (typeof target === "string") $(target).scrollIntoView(); else scrollTo(0, 0);
 }
+// Command drill: type a command, then check it. Order of the options does not matter.
+function parts(cmd) {
+  const tok = cmd.replace(/[\\`]\s*\n/g, " ").replace(/\$env:/gi, "$").match(/"[^"]*"|'[^']*'|\S+/g) || [];
+  const out = [];
+  if (/^(\.\/api\/?|\/dev\/null)$/.test(tok[tok.length - 1] || "")) out.push(tok.pop().replace(/\/$/, ""));
+  let cur = [];
+  tok.forEach(t => { if (t.startsWith("--") && cur.length) { out.push(cur.join(" ")); cur = []; } cur.push(t); });
+  out.push(cur.join(" "));
+  return out.sort();
+}
+function drill() {
+  const list = mods.flatMap(m => m.drills || []);
+  main.innerHTML = `<div class="card"><h2>Command drill</h2><p>Type each command from memory, then press Check. Bash and PowerShell both count. Use long option names such as --registry. Nothing is run.</p></div>` +
+    list.map((d, i) => `<div class="card"><p><b>${i + 1}. ${esc(d.task)}</b></p><textarea rows="4" spellcheck="false"></textarea>
+    <p class="row"><button data-check="${i}">Check</button><button data-show="${i}">Show command</button><span></span></p><pre hidden>${esc(d.cmd)}</pre></div>`).join("");
+  main.querySelectorAll(".card").forEach(card => card.onclick = e => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.show !== undefined) { const p = card.querySelector("pre"); p.hidden = !p.hidden; return; }
+    const d = list[+b.dataset.check], mine = parts(card.querySelector("textarea").value), want = parts(d.cmd);
+    const ok = JSON.stringify(mine) === JSON.stringify(want), out = card.querySelector(".row span");
+    const missing = want.filter(x => !mine.includes(x));
+    out.className = ok ? "ok" : "bad";
+    out.textContent = ok ? "Correct" : "Not yet. " + (missing.length ? `${missing.length} part(s) missing or different.` : "There is something extra.");
+  });
+}
 function bank() {
   main.innerHTML = `<p class="noprint"><button onclick="print()">Print or save as PDF</button></p>`;
   all().forEach((q, n) => {
@@ -235,7 +261,7 @@ function history_() {
   };
 }
 function show(v) {
-  ({ home, notes, bank, history: history_, run })[v]();
+  ({ home, notes, drill, bank, history: history_, run })[v]();
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.view === v));
   if (v !== "notes") scrollTo(0, 0);
 }

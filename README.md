@@ -4,6 +4,7 @@ Open `index.html` in Edge or Chrome (double-click). It works offline.
 
 - **Mock exam**: timed exam or practice mode, flag for review, score out of 1000, retry missed questions.
 - **Study notes**: detailed summary per module (printable).
+- **Command drill**: type the lab commands from memory and check them.
 - **All answers**: every question with its answer and explanation (printable).
 - **History**: past scores. They are stored in your browser, so use "Back up history" now and then.
 
