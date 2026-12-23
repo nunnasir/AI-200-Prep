@@ -1,92 +1,60 @@
 (function () {
 const r = String.raw;
 
-const notes = r`
-<h2>1. The big picture</h2>
-<p>Azure Container Registry (ACR) is a managed <b>private</b> registry for container images, Helm charts and OCI artifacts. It replaces "build on my laptop and push" with central storage, cloud builds and traceable versions.</p>
-
-<h2>2. Tiers</h2>
-<table><tr><th>Feature</th><th>Basic</th><th>Standard</th><th>Premium</th></tr>
-<tr><td>Included storage (GiB)</td><td>10</td><td>100</td><td>500</td></tr>
-<tr><td>Anonymous pull</td><td>No</td><td>Yes</td><td>Yes</td></tr>
-<tr><td>Geo-replication</td><td>No</td><td>No</td><td>Yes</td></tr>
-<tr><td>Private endpoints</td><td>No</td><td>No</td><td>Yes</td></tr>
-<tr><td>Retention policy (untagged)</td><td>No</td><td>No</td><td>Yes (preview)</td></tr>
-<tr><td>Content trust</td><td>No</td><td>No</td><td>Yes (being retired)</td></tr></table>
-
-<h2>3. Hierarchy</h2>
-<pre>Registry     contosoinference.azurecr.io     access control, geo-replication, policies
- └ Repository production/inference-api        same name, many tags; "/" gives namespaces
-    └ Artifact  :v1.2.0                       tags + manifest + layers</pre>
-<ul>
-<li><b>Tag</b>: readable and <b>mutable</b>. One image can have many tags. No tag given means <code>latest</code>.</li>
-<li><b>Layer</b>: a filesystem change from a Dockerfile instruction. Content-addressed, so shared layers are stored once.</li>
-<li><b>Manifest</b>: lists layers and configuration. Identified by a <b>SHA-256 digest</b>, which is <b>immutable</b>.</li>
-</ul>
-<pre>docker push myregistry.azurecr.io/inference-api:v1.2.0      # by tag
-docker pull myregistry.azurecr.io/inference-api@sha256:...  # by digest</pre>
-
-<h2>4. ACR Tasks</h2>
-<p>Builds run in Azure, so no local Docker is needed. Windows, Linux and ARM are supported.</p>
-<table><tr><th>Need</th><th>Command</th></tr>
-<tr><td>One-off build and push</td><td><code>az acr build</code></td></tr>
-<tr><td>Run a command or image once</td><td><code>az acr run</code></td></tr>
-<tr><td>Saved, triggered or scheduled task</td><td><code>az acr task create</code></td></tr>
-<tr><td>Start a saved task by hand</td><td><code>az acr task run</code></td></tr>
-<tr><td>Read build logs</td><td><code>az acr task logs</code></td></tr></table>
-<p><b>Build context</b> can be a local folder (<code>.</code>), a Git repository, or a remote tarball. <code>/dev/null</code> means no source files.</p>
-<pre>az acr build --registry myregistry --image inference-api:v1.0.0 .
-
-az acr task create --registry myregistry --name build-inference-api \
-  --image inference-api:{{.Run.ID}} \
-  --context https://github.com/myorg/inference-api.git#main \
-  --file Dockerfile --git-access-token $PAT</pre>
-<h3>Triggers</h3>
-<ul>
-<li><b>Source code</b>: commit or pull request in GitHub or Azure DevOps. Needs a token (keep it in Key Vault).</li>
-<li><b>Base image</b>: rebuilds when the image in <code>FROM</code> changes. On by default for <code>az acr task create</code>.</li>
-<li><b>Schedule</b>: cron, in UTC. <code>"0 0 * * *"</code> is daily at midnight, <code>"0 0 * * 0"</code> weekly on Sunday.</li>
-</ul>
-<h3>Multi-step task (YAML)</h3>
-<p>Build, test, then push, so a failed test stops the image reaching the registry:</p>
-<pre>version: v1.1.0
-steps:
-  - build: -t {{.Run.Registry}}/inference-api:{{.Run.ID}} .
-  - cmd: {{.Run.Registry}}/inference-api:{{.Run.ID}} python -m pytest tests/
-  - push:
-    - {{.Run.Registry}}/inference-api:{{.Run.ID}}</pre>
-
-<h3>Schedule triggers: cron in detail</h3>
-<p>Format is five fields, always in <b>UTC</b>. There is no seconds or year field.</p>
-<pre>┌──────── minute        0-59
-│ ┌────── hour          0-23
-│ │ ┌──── day of month  1-31
-│ │ │ ┌── month         1-12 or Jan-Dec
-│ │ │ │ ┌ day of week   0-6 or Sun-Sat (0 = Sunday)
-* * * * *</pre>
-<table><tr><th>Symbol</th><th>Meaning</th><th>Example</th><th>Runs</th></tr>
-<tr><td><code>*</code></td><td>every value</td><td><code>* 5 * * *</code></td><td>every minute from 05:00 to 05:59</td></tr>
-<tr><td><code>,</code></td><td>list</td><td><code>20,30,40 * * * *</code></td><td>at minutes 20, 30 and 40 of each hour</td></tr>
-<tr><td><code>-</code></td><td>range</td><td><code>0 1-3 * * *</code></td><td>01:00, 02:00, 03:00</td></tr>
-<tr><td><code>/</code></td><td>step</td><td><code>*/10 * * * *</code></td><td>every 10 minutes</td></tr></table>
-<table><tr><th>Cron</th><th>Meaning</th></tr>
-<tr><td><code>0 * * * *</code></td><td>every hour, on the hour</td></tr>
-<tr><td><code>0 */2 * * *</code></td><td>every 2 hours</td></tr>
-<tr><td><code>0 0 * * *</code></td><td>daily at 00:00 UTC</td></tr>
-<tr><td><code>30 9 * * 1-5</code></td><td>09:30 UTC, Monday to Friday</td></tr>
-<tr><td><code>0 0 * * 0</code></td><td>Sunday 00:00 UTC</td></tr>
-<tr><td><code>0 0 1 * *</code></td><td>1st day of each month, 00:00 UTC</td></tr>
-<tr><td><code>30 9 * Jan Mon</code></td><td>09:30 UTC, Mondays in January</td></tr></table>
-<p><b>Exam traps:</b> <code>* 0 * * *</code> runs 60 times (every minute of hour 0), not once. Dhaka is UTC+6, so midnight in Dhaka is <code>0 18 * * *</code>.</p>
-<p>One task can have several timers, and can also keep commit and base image triggers.</p>
-<pre>az acr task timer add    --registry myregistry --name nightly-build --timer-name noon --schedule "0 12 * * *"
-az acr task timer update --registry myregistry --name nightly-build --timer-name noon --schedule "30 12 * * *"
-az acr task timer list   --registry myregistry --name nightly-build
-az acr task timer remove --registry myregistry --name nightly-build --timer-name noon
-az acr task run          --registry myregistry --name nightly-build      # test now
-az acr task list-runs    --registry myregistry --name nightly-build --output table   # TRIGGER shows Timer or Manual</pre>
-
-<h3>Behind the scenes: az acr build</h3>
+const topics = [
+{ id: "intro", title: "What a container registry is", html: r`
+<h3>Start from zero</h3><table><tr><th>Word</th><th>Plain meaning</th></tr><tr><td>Dockerfile</td><td>A text file with the steps to build your application package</td></tr><tr><td>Image</td><td>The finished package: your code plus everything it needs to run</td></tr><tr><td>Container</td><td>A running copy of an image</td></tr><tr><td>Registry</td><td>An online store for images</td></tr><tr><td>Push / pull</td><td>Upload an image to the registry / download it</td></tr><tr><td>Artifact</td><td>Anything stored in the registry: an image, a Helm chart (a Kubernetes package) or other OCI content (OCI is an open standard format)</td></tr></table>
+<h3>Azure Container Registry (ACR)</h3>
+<p>ACR is Microsoft's managed <b>private</b> registry. Only people and services you allow can push or pull. It can also build images for you (ACR Tasks) and works with Azure Kubernetes Service, Azure Container Apps and App Service.</p>
+<pre>Code + Dockerfile  ──build──►  Image  ──push──►  ACR  ──pull──►  AKS / Container Apps</pre>
+<h3>Why teams use it</h3>
+<ul><li>One central place instead of images on developers' laptops</li><li>Consistent cloud builds</li><li>Versions you can trace and roll back to</li></ul>
+<h3>Wrong ideas the exam may offer</h3><table><tr><th>Wrong idea</th><th>Truth</th></tr><tr><td>ACR stores virtual machine disks or databases</td><td>It stores images, Helm charts and OCI artifacts</td></tr><tr><td>ACR is public like Docker Hub by default</td><td>It is private</td></tr></table>` },
+{ id: "tiers", title: "Service tiers: Basic, Standard, Premium", html: r`
+<p>A tier (also called SKU) is the price level. Most daily work (build, push, pull, tags, repositories) works the same on all three.</p><table><tr><th>Feature</th><th>Basic</th><th>Standard</th><th>Premium</th></tr><tr><td>Good for</td><td>Learning, development</td><td>Production</td><td>Enterprise</td></tr><tr><td>Included storage (GiB)</td><td>10</td><td>100</td><td>500</td></tr><tr><td>Anonymous pull</td><td>No</td><td>Yes</td><td>Yes</td></tr><tr><td>Geo-replication</td><td>No</td><td>No</td><td>Yes</td></tr><tr><td>Private endpoints</td><td>No</td><td>No</td><td>Yes</td></tr><tr><td>Retention policy (untagged)</td><td>No</td><td>No</td><td>Yes (preview)</td></tr><tr><td>Content trust</td><td>No</td><td>No</td><td>Yes (being retired)</td></tr></table>
+<h3>Geo-replication</h3>
+<p>One registry, copies in several Azure regions. Each region pulls from a near copy, so pulls are faster. Example: services in three regions, one registry name.</p>
+<h3>Private endpoint</h3>
+<p>Gives the registry a private IP address inside your virtual network, so traffic does not need the public internet.</p>
+<h3>Content trust</h3>
+<p>Signing of images. Docker Content Trust cannot be newly enabled since 31 May 2026 and is removed on 31 March 2028. Its replacement is Notary Project.</p>
+<pre>az acr create --resource-group myrg --name myregistry --sku Premium
+az acr update --name myregistry --sku Premium        # change the tier later
+az acr replication create --registry myregistry --location westeurope</pre>
+<p><b>Memory trick:</b> words like <i>geo-replication</i>, <i>private endpoint</i> or <i>retention policy</i> mean Premium.</p>
+<h3>Wrong ideas the exam may offer</h3><table><tr><th>Wrong idea</th><th>Truth</th></tr><tr><td>Standard is enough for private endpoints</td><td>Premium is needed</td></tr><tr><td>az acr build needs Premium</td><td>It works on every tier</td></tr><tr><td>There is a Free tier</td><td>The tiers are Basic, Standard and Premium</td></tr></table>` },
+{ id: "hierarchy", title: "Registry, repository, namespace", html: r`
+<pre>Registry     contosoinference.azurecr.io
+ ├ Repository production/inference-api
+ │   ├ :v1.0.0
+ │   └ :v1.1.0
+ └ Repository staging/inference-api
+     └ :v1.2.0</pre><table><tr><th>Level</th><th>What it is</th><th>Think of it as</th></tr><tr><td>Registry</td><td>Top Azure resource. Login, access control, geo-replication, policies</td><td>A library</td></tr><tr><td>Repository</td><td>Images with the same name and different tags</td><td>One book title</td></tr><tr><td>Artifact</td><td>One stored image or chart, with tags, manifest and layers</td><td>One edition</td></tr><tr><td>Layer</td><td>A piece of the image</td><td>A chapter</td></tr></table>
+<h3>Login server</h3><p>The registry's address is <code>&lt;registry-name&gt;.azurecr.io</code>. A full image name is <code>registry/repository:tag</code>.</p>
+<h3>Namespaces</h3><p>A forward slash in the repository name groups repositories, for example <code>production/inference-api</code> or <code>ml-team/model-server</code>. They organise content and help with access control.</p>
+<pre>az acr repository list      --name myregistry                              # repositories
+az acr repository show-tags --name myregistry --repository inference-api   # tags of one repository</pre>
+<h3>Wrong ideas the exam may offer</h3><table><tr><th>Wrong idea</th><th>Truth</th></tr><tr><td>A registry holds only one repository</td><td>It holds many</td></tr><tr><td>Versions go into different repositories</td><td>Versions are tags in one repository</td></tr><tr><td>To separate staging and production you need geo-replication</td><td>Use namespaces. Geo-replication is about regions</td></tr></table>` },
+{ id: "artifacts", title: "Tags, digests, manifests and layers", html: r`
+<h3>Layers</h3><p>Dockerfile instructions that change files create layers. A layer is identified by a hash of its content. If ten images use the same <code>python:3.11</code> base layers, ACR stores them <b>once</b>.</p>
+<h3>Manifest</h3><p>The list that says which layers and configuration make up the image.</p>
+<h3>Digest</h3><p>A SHA-256 fingerprint of the manifest, like <code>sha256:abc123...</code>. It <b>never changes</b> (immutable).</p>
+<h3>Tag</h3><p>A readable name such as <code>v1.2.0</code>. It <b>can move</b> (mutable). One image can have many tags. If you give no tag, <code>latest</code> is used.</p>
+<pre>Monday:   api:stable ──► sha256:aaa
+Friday:   api:stable ──► sha256:bbb      (tag moved; aaa still exists)</pre>
+<pre>docker pull myregistry.azurecr.io/inference-api:v1.2.0      # by tag
+docker pull myregistry.azurecr.io/inference-api@sha256:...  # by digest (use the full 64-character value)
+az acr manifest list-metadata --registry myregistry --name inference-api   # see digests (preview)</pre><table><tr><th></th><th>Tag</th><th>Digest</th></tr><tr><td>Easy to read</td><td>Yes</td><td>No</td></tr><tr><td>Can point to another image</td><td>Yes</td><td>No</td></tr><tr><td>Use when</td><td>Daily work</td><td>Every node must run exactly the same image</td></tr></table><h3>Wrong ideas the exam may offer</h3><table><tr><th>Wrong idea</th><th>Truth</th></tr><tr><td>A semantic version tag guarantees the same image</td><td>A tag can be overwritten. Only a digest (or a locked tag) is safe</td></tr><tr><td>Adding a tag changes the digest</td><td>It does not</td></tr><tr><td>latest means the newest image</td><td>It is only a tag name</td></tr></table>` },
+{ id: "access", title: "Sign-in, permissions and importing images", html: r`
+<p><i>This goes a little beyond the module, but it is close to it.</i></p><table><tr><th>Who</th><th>How to sign in</th><th>Permission</th></tr><tr><td>You, on your PC</td><td>az acr login --name myregistry</td><td>Your Azure role</td></tr><tr><td>Azure service (AKS, App Service, Container Apps)</td><td>Managed identity: an identity Azure manages, with no password for you to store</td><td>AcrPull to pull, AcrPush to push</td></tr><tr><td>Admin account</td><td>One shared user name and password. Off by default</td><td>Full push and pull. Avoid it</td></tr></table>
+<p><b>Least privilege</b> means giving only what is needed: a service that only downloads gets pull only. Registries using the newer ABAC permission mode use roles such as <code>Container Registry Repository Reader</code> instead of AcrPull.</p>
+<pre>az role assignment create --assignee &lt;identity-id&gt; --role AcrPull --scope &lt;registry-resource-id&gt;
+az aks update --name myaks --resource-group myrg --attach-acr myregistry</pre>
+<h3>Import without Docker</h3><p>Copies an image into your registry inside Azure.</p>
+<pre>az acr import --name myregistry --source docker.io/library/nginx:latest --image nginx:latest</pre>
+<h3>Wrong ideas the exam may offer</h3><table><tr><th>Wrong idea</th><th>Truth</th></tr><tr><td>Use the admin account for services</td><td>Use a managed identity</td></tr><tr><td>Give Owner so pulling works</td><td>AcrPull is enough</td></tr><tr><td>To copy a public image you must pull and push it</td><td>az acr import does it directly</td></tr></table>` },
+{ id: "build", title: "ACR Tasks and az acr build", html: r`
+<p><b>ACR Tasks</b> builds and runs containers <b>in Azure</b>. It solves "it works on my machine": every build runs in a controlled cloud environment, and your PC needs no Docker.</p><table><tr><th>Kind</th><th>Use</th></tr><tr><td>Quick task</td><td>Build once, now</td></tr><tr><td>Triggered task</td><td>Build on commit, base image change or schedule</td></tr><tr><td>Multi-step task</td><td>Build, test, push from a YAML file</td></tr></table><h3>Behind the scenes: az acr build</h3>
 <pre>az acr build --registry myregistry --image inference-api:v1.0.0 .</pre>
 <table><tr><th>Part</th><th>Meaning</th></tr>
 <tr><td><code>--registry myregistry</code></td><td>Which registry builds and stores the image</td></tr>
@@ -108,7 +76,45 @@ az acr task list-runs    --registry myregistry --name nightly-build --output tab
 <li>Default platform is Linux AMD64. Change it with <code>--platform</code>.</li>
 <li>The result has a digest. Deploy by digest when every node must be identical.</li>
 </ul>
-
+<p>ARM64 (common on edge devices) can be built in the cloud:</p>
+<pre>az acr build --registry myregistry --image api:arm --platform linux/arm64 .</pre>
+<h3>Wrong ideas the exam may offer</h3><table><tr><th>Wrong idea</th><th>Truth</th></tr><tr><td>You need Docker installed for az acr build</td><td>No</td></tr><tr><td>az acr build creates a trigger</td><td>It runs once</td></tr><tr><td>You need an ARM device to build ARM images</td><td>Use --platform</td></tr></table>` },
+{ id: "context", title: "Build context and .dockerignore", html: r`
+<p>The <b>context</b> is where ACR gets the files to build. It is the last item of the command.</p><table><tr><th>Context</th><th>Example</th></tr><tr><td>Local folder</td><td><code>.</code></td></tr><tr><td>Git repository</td><td><code>https://github.com/org/api.git</code></td></tr><tr><td>Git branch and folder</td><td><code>https://github.com/org/api.git#main:src</code></td></tr><tr><td>Remote tarball (compressed archive)</td><td><code>http://server/app.tar.gz</code></td></tr><tr><td>OCI artifact in a registry</td><td><code>oci://myregistry.azurecr.io/myartifact:mytag</code></td></tr><tr><td>Nothing needed</td><td><code>/dev/null</code></td></tr></table>
+<p>With a Git URL you do not need to clone the repository first.</p>
+<h3>.dockerignore</h3><p>A file listing what <b>not</b> to send. Smaller context means faster uploads and builds, and fewer secrets sent by accident.</p>
+<pre># .dockerignore
+.git
+.env
+data/
+__pycache__/
+*.log</pre>
+<h3>Wrong ideas the exam may offer</h3><table><tr><th>Wrong idea</th><th>Truth</th></tr><tr><td>A running container can be a context</td><td>No</td></tr><tr><td>The dot means "do not push"</td><td>It means the current folder</td></tr></table>` },
+{ id: "cache", title: "Dockerfile layer cache", html: r`
+<p>When building, Docker can <b>reuse</b> a layer if that instruction and its files have not changed. Once one layer changes, <b>every layer after it is built again</b>. So put things that rarely change first and things that often change last.</p>
+<h3>Slow order</h3>
+<pre>FROM python:3.11
+COPY . .                              # your code changes often
+RUN pip install -r requirements.txt   # so this reinstalls every time
+CMD ["python", "app.py"]</pre>
+<h3>Fast order</h3>
+<pre>FROM python:3.11
+WORKDIR /app
+COPY requirements.txt .               # changes rarely
+RUN pip install -r requirements.txt   # reused from cache
+COPY . .                              # changes often, so it is near the end
+CMD ["python", "app.py"]</pre>
+<p>The module states that ACR Tasks caches layers between builds. Order your Dockerfile the same way for any build.</p>
+<h3>Wrong ideas the exam may offer</h3><table><tr><th>Wrong idea</th><th>Truth</th></tr><tr><td>Put frequently changing instructions first</td><td>That rebuilds everything after them</td></tr><tr><td>Use one instruction for everything</td><td>Any change then repeats all the work</td></tr><tr><td>Order has no effect</td><td>Order decides what can be reused</td></tr></table>` },
+{ id: "run", title: "Running an image and reading logs", html: r`
+<h3>az acr run</h3><p>Runs a command in Azure, using an image in your registry. Use it to check that an image starts, that a tool exists, or to run a quick test.</p>
+<pre>az acr run --registry myregistry --cmd 'inference-api:v1.0.0 python --version' /dev/null</pre><table><tr><th>Part</th><th>Meaning</th></tr><tr><td>inference-api:v1.0.0</td><td>Image to start</td></tr><tr><td>python --version</td><td>Command inside the container</td></tr><tr><td>/dev/null</td><td>No source files to upload</td></tr></table>
+<h3>Logs</h3>
+<pre>az acr task list-runs --registry myregistry --output table    # all runs and their status
+az acr task logs --registry myregistry                        # log of the latest run
+az acr task logs --registry myregistry --run-id cb1           # log of one run</pre>
+<h3>Wrong ideas the exam may offer</h3><table><tr><th>Wrong idea</th><th>Truth</th></tr><tr><td>az acr build checks an existing image</td><td>It builds a new one. Use az acr run</td></tr><tr><td>/dev/null deletes the output</td><td>It only means there is no context</td></tr></table>` },
+{ id: "source", title: "Source code triggers: az acr task create", html: r`
 <h3>Behind the scenes: az acr task create</h3>
 <pre>az acr task create --registry myregistry --name build-inference-api \
   --image inference-api:{{.Run.ID}} \
@@ -147,25 +153,86 @@ az acr task logs      --registry myregistry --name build-inference-api</pre>
 <tr><td>Saved in ACR</td><td>No task</td><td>Task definition</td></tr>
 <tr><td>Source in this example</td><td>Your local folder</td><td>GitHub</td></tr>
 <tr><td>Log</td><td>Streamed and stored</td><td>Stored</td></tr></table>
-
-<h2>5. Tagging and versioning</h2>
-<table><tr><th></th><th>Stable tag (1, 1.1, latest)</th><th>Unique tag (1.1.0-build456, commit SHA)</th></tr>
-<tr><td>Reused?</td><td>Yes</td><td>Never</td></tr>
-<tr><td>Use for</td><td>Base images, development</td><td>Production, audit, rollback</td></tr></table>
-<p><b>Semantic versioning</b> is MAJOR (breaking change) . MINOR (compatible feature) . PATCH (fix).</p>
-<p>Unique tag patterns: build ID, Git commit SHA, timestamp, or all combined: <code>v1.2.0-build4567-abc123f</code>.</p>
-
-<h2>6. Locking</h2>
-<table><tr><th>Setting</th><th>Effect</th></tr>
-<tr><td><code>--write-enabled false</code></td><td>No overwrite and no delete</td></tr>
-<tr><td><code>--delete-enabled false</code></td><td>No delete, but can still be updated</td></tr>
-<tr><td><code>--read-enabled false</code></td><td>No pull</td></tr></table>
-<pre>az acr repository update --name myregistry \
-  --image inference-api:v1.2.0 --write-enabled false</pre>
-
-<h2>7. Cleanup: acr purge from zero</h2>
-
-<h3>7.1 Words you need first</h3>
+<h3>Keeping the token safe</h3><p>A PAT (personal access token) works like a password. Store it in Azure Key Vault. Never write it in a Dockerfile, a script or the repository.</p>
+<p><code>{{.Run.ID}}</code> is replaced with the ID of each run, so every build gets its own tag.</p>
+<h3>Wrong ideas the exam may offer</h3><table><tr><th>Wrong idea</th><th>Truth</th></tr><tr><td>az acr build creates a commit trigger</td><td>Only a saved task has triggers</td></tr><tr><td>Pull request builds are on by default</td><td>Only commit builds are</td></tr><tr><td>The branch is written ?branch=main</td><td>It is written #main</td></tr></table>` },
+{ id: "baseimage", title: "Base image update triggers", html: r`
+<p>A <b>base image</b> is the image named in the <code>FROM</code> line. Yours is built on top of it.</p>
+<pre>FROM myregistry.azurecr.io/base/pytorch:2     # base image
+COPY . /app                                  # your part</pre>
+<p>When the base gets a security patch, ACR Tasks can rebuild your image automatically.</p>
+<pre>Base image updated ──► ACR notices ──► your task runs ──► new application image</pre><table><tr><th>Rule</th><th>Detail</th></tr><tr><td>Default</td><td>On for az acr task create</td></tr><tr><td>First run</td><td>The task must build once so ACR learns the base image (az acr task run)</td></tr><tr><td>Tracked places</td><td>Same ACR, another ACR, public Docker Hub, Microsoft Container Registry</td></tr><tr><td>Timing</td><td>ACR base: immediately. Docker Hub or MCR: checked every 10 to 60 minutes</td></tr><tr><td>Tag</td><td>The base must be republished under the same (stable) tag</td></tr><tr><td>Multi-stage Dockerfile</td><td>Only the final (runtime) base image is tracked</td></tr></table>
+<pre>az acr task update --registry myregistry --name mytask --base-image-trigger-enabled False   # turn off</pre>
+<h3>Wrong ideas the exam may offer</h3><table><tr><th>Wrong idea</th><th>Truth</th></tr><tr><td>A commit trigger handles base patches</td><td>No code changed, so it does not fire</td></tr><tr><td>A new tag on the base triggers a rebuild</td><td>Your FROM line still names the old tag</td></tr><tr><td>It works before the task ever ran</td><td>Run it once first</td></tr></table>` },
+{ id: "schedule", title: "Schedule triggers and cron", html: r`
+<p>A scheduled task runs at set times, even if no code and no base image changed. Uses: nightly builds, rebuilds for patches, scans, cleanup.</p><h3>Schedule triggers: cron in detail</h3>
+<p>Format is five fields, always in <b>UTC</b>. There is no seconds or year field.</p>
+<pre>┌──────── minute        0-59
+│ ┌────── hour          0-23
+│ │ ┌──── day of month  1-31
+│ │ │ ┌── month         1-12 or Jan-Dec
+│ │ │ │ ┌ day of week   0-6 or Sun-Sat (0 = Sunday)
+* * * * *</pre>
+<table><tr><th>Symbol</th><th>Meaning</th><th>Example</th><th>Runs</th></tr>
+<tr><td><code>*</code></td><td>every value</td><td><code>* 5 * * *</code></td><td>every minute from 05:00 to 05:59</td></tr>
+<tr><td><code>,</code></td><td>list</td><td><code>20,30,40 * * * *</code></td><td>at minutes 20, 30 and 40 of each hour</td></tr>
+<tr><td><code>-</code></td><td>range</td><td><code>0 1-3 * * *</code></td><td>01:00, 02:00, 03:00</td></tr>
+<tr><td><code>/</code></td><td>step</td><td><code>*/10 * * * *</code></td><td>every 10 minutes</td></tr></table>
+<table><tr><th>Cron</th><th>Meaning</th></tr>
+<tr><td><code>0 * * * *</code></td><td>every hour, on the hour</td></tr>
+<tr><td><code>0 */2 * * *</code></td><td>every 2 hours</td></tr>
+<tr><td><code>0 0 * * *</code></td><td>daily at 00:00 UTC</td></tr>
+<tr><td><code>30 9 * * 1-5</code></td><td>09:30 UTC, Monday to Friday</td></tr>
+<tr><td><code>0 0 * * 0</code></td><td>Sunday 00:00 UTC</td></tr>
+<tr><td><code>0 0 1 * *</code></td><td>1st day of each month, 00:00 UTC</td></tr>
+<tr><td><code>30 9 * Jan Mon</code></td><td>09:30 UTC, Mondays in January</td></tr></table>
+<p><b>Exam traps:</b> <code>* 0 * * *</code> runs 60 times (every minute of hour 0), not once. Dhaka is UTC+6, so midnight in Dhaka is <code>0 18 * * *</code>.</p>
+<p>One task can have several timers, and can also keep commit and base image triggers.</p>
+<pre>az acr task timer add    --registry myregistry --name nightly-build --timer-name noon --schedule "0 12 * * *"
+az acr task timer update --registry myregistry --name nightly-build --timer-name noon --schedule "30 12 * * *"
+az acr task timer list   --registry myregistry --name nightly-build
+az acr task timer remove --registry myregistry --name nightly-build --timer-name noon
+az acr task run          --registry myregistry --name nightly-build      # test now
+az acr task list-runs    --registry myregistry --name nightly-build --output table   # TRIGGER shows Timer or Manual</pre>` },
+{ id: "multistep", title: "Multi-step tasks", html: r`
+<p>A YAML file lists steps that run inside ACR Tasks.</p><table><tr><th>Step</th><th>Does</th></tr><tr><td>build</td><td>Builds an image</td></tr><tr><td>cmd</td><td>Runs a container, for example tests</td></tr><tr><td>push</td><td>Uploads images</td></tr></table>
+<pre>version: v1.1.0
+steps:
+  - build: -t {{.Run.Registry}}/inference-api:{{.Run.ID}} .
+  - cmd: {{.Run.Registry}}/inference-api:{{.Run.ID}} python -m pytest tests/
+  - push:
+    - {{.Run.Registry}}/inference-api:{{.Run.ID}}</pre>
+<p>Order: <b>build, test, push</b>. A failed step stops the run, so a broken image is not pushed. The module's example pushes before testing, which does not give that protection.</p>
+<h3>Order and parallel steps</h3>
+<ul><li>No <code>when</code>: the step waits for the one above it.</li><li><code>when: ["-"]</code>: starts at once (parallel).</li><li><code>when: ["id1", "id2"]</code>: waits for those steps.</li></ul>
+<pre>az acr run --registry myregistry -f acr-task.yaml .        # run once
+az acr task create --registry myregistry --name build-test-push \
+  --context https://github.com/myorg/inference-api.git --file acr-task.yaml --git-access-token $PAT</pre>
+<table><tr><th>Variable</th><th>Value</th></tr><tr><td>{{.Run.ID}}</td><td>Unique ID of the run</td></tr><tr><td>{{.Run.Registry}}</td><td>Registry login server</td></tr><tr><td>{{.Run.Date}}</td><td>Date and time of the run</td></tr></table><h3>Wrong ideas the exam may offer</h3><table><tr><th>Wrong idea</th><th>Truth</th></tr><tr><td>Step types are run, test, publish</td><td>They are build, cmd, push</td></tr><tr><td>Push first, then test</td><td>A bad image is then already in the registry</td></tr></table>` },
+{ id: "tagging", title: "Tagging strategies", html: r`
+<h3>Stable and unique tags</h3><table><tr><th></th><th>Stable tag</th><th>Unique tag</th></tr><tr><td>Example</td><td>1, 1.1, latest</td><td>1.1.0-build456, abc123f</td></tr><tr><td>Reused?</td><td>Yes, it moves</td><td>Never</td></tr><tr><td>Good for</td><td>Base images, development</td><td>Production, audit, rollback</td></tr></table>
+<h3>Ways to make unique tags</h3><table><tr><th>Pattern</th><th>Example</th><th>Tells you</th></tr><tr><td>Build ID</td><td>build-4567</td><td>Which pipeline run</td></tr><tr><td>Git commit SHA</td><td>abc123f</td><td>Exact source code</td></tr><tr><td>Timestamp</td><td>20260102-143022</td><td>When</td></tr><tr><td>Combined</td><td>v1.2.0-build4567-abc123f</td><td>Version, run and code</td></tr></table>
+<h3>Why latest is risky</h3><ul><li>Nodes pulling at different times can get different images</li><li>Deployments change without a planned release</li><li>You cannot tell which version is running</li></ul>
+<pre>az acr build --registry myregistry --image inference-api:v1.2.0-{{.Run.ID}} .
+# Kubernetes
+image: myregistry.azurecr.io/inference-api:v1.2.0      # not :latest</pre>
+<p>When a stable tag moves, the old image stays in the registry. If it has no other tag it is <b>untagged</b> and still uses storage.</p>
+<h3>Wrong ideas the exam may offer</h3><table><tr><th>Wrong idea</th><th>Truth</th></tr><tr><td>Stable tags are best for production</td><td>Use unique tags</td></tr><tr><td>The old image is deleted when a tag moves</td><td>It remains, untagged</td></tr></table>` },
+{ id: "semver", title: "Semantic versioning", html: r`
+<p>A version written as <b>MAJOR.MINOR.PATCH</b>, for example 1.4.2.</p><table><tr><th>Part</th><th>Increase when</th><th>From 1.4.2</th></tr><tr><td>MAJOR</td><td>Breaking change: users must change something</td><td>2.0.0</td></tr><tr><td>MINOR</td><td>New feature, old use still works</td><td>1.5.0</td></tr><tr><td>PATCH</td><td>Bug or security fix, same API</td><td>1.4.3</td></tr></table>
+<p>When you increase a number, the numbers to its right go back to 0.</p>
+<h3>Version tags that follow updates</h3><table><tr><th>Consumer uses</th><th>Receives</th></tr><tr><td>api:1</td><td>newest 1.x.x</td></tr><tr><td>api:1.1</td><td>newest 1.1.x</td></tr><tr><td>api:1.1.0</td><td>only 1.1.0</td></tr></table>
+<pre>az acr build --registry myregistry --image api:1.1.0 --image api:1.1 --image api:1 .</pre>
+<h3>Wrong ideas the exam may offer</h3><table><tr><th>Wrong idea</th><th>Truth</th></tr><tr><td>A bug fix raises MINOR</td><td>It raises PATCH</td></tr><tr><td>2.0.0 is a safe automatic update from 1.x</td><td>MAJOR means breaking</td></tr></table>` },
+{ id: "lock", title: "Locking images", html: r`
+<p>A lock stops an image or a repository being deleted or changed. Use it for the version serving live traffic.</p><table><tr><th>Setting</th><th>Pull</th><th>Overwrite</th><th>Delete</th></tr><tr><td>Nothing locked</td><td>Yes</td><td>Yes</td><td>Yes</td></tr><tr><td>--write-enabled false</td><td>Yes</td><td>No</td><td>No</td></tr><tr><td>--delete-enabled false</td><td>Yes</td><td>Yes</td><td>No</td></tr><tr><td>--read-enabled false</td><td>No</td><td>(not a lock against change)</td><td>(not a lock against delete)</td></tr></table>
+<pre>az acr repository update --name myregistry --image inference-api:v1.2.0 --write-enabled false      # one image
+az acr repository update --name myregistry --repository inference-api --write-enabled false         # whole repository
+az acr repository update --name myregistry --image inference-api:v1.2.0 --write-enabled true --delete-enabled true   # unlock</pre>
+<p><code>--image</code> takes a tag or a digest. <code>--repository</code> takes a repository name. acr purge and retention policies leave delete-locked items alone, unless purge is given <code>--include-locked</code>.</p>
+<h3>Wrong ideas the exam may offer</h3><table><tr><th>Wrong idea</th><th>Truth</th></tr><tr><td>A namespace or second tag protects an image</td><td>Only a lock does</td></tr><tr><td>delete-enabled false also stops overwrite</td><td>It only stops deletion</td></tr><tr><td>A locked image cannot be pulled</td><td>It can, unless read is disabled</td></tr></table>` },
+{ id: "purge", title: "Cleanup with acr purge", html: r`
+<h3>Words you need first</h3>
 <table><tr><th>Word</th><th>Plain meaning</th></tr>
 <tr><td>Manifest</td><td>The image itself (its list of layers), identified by a digest</td></tr>
 <tr><td>Tag</td><td>A name sticker on a manifest, such as v1.0.0</td></tr>
@@ -173,7 +240,7 @@ az acr task logs      --registry myregistry --name build-inference-api</pre>
 <tr><td>Purge</td><td>Delete old tags and images. It <b>cannot be undone</b></td></tr></table>
 <p>Images become untagged when you push a new image with a tag that already exists: the tag moves and the old image is left without it.</p>
 
-<h3>7.2 What acr purge is and how to run it</h3>
+<h3>What acr purge is and how to run it</h3>
 <p><code>acr purge</code> (preview) is not typed directly on your PC. It runs <b>inside Azure</b>, so you send it as text with <code>--cmd</code>.</p>
 <pre>az acr run --registry myregistry --cmd "acr purge --filter 'inference-api:.*' --ago 30d --dry-run" /dev/null</pre>
 <table><tr><th>Part</th><th>Meaning</th></tr>
@@ -185,7 +252,7 @@ az acr task logs      --registry myregistry --name build-inference-api</pre>
 <tr><td><code>--dry-run</code></td><td>Show only, delete nothing</td></tr>
 <tr><td><code>/dev/null</code></td><td>No source files to upload</td></tr></table>
 
-<h3>7.3 --filter: which repository and which tag</h3>
+<h3>--filter: which repository and which tag</h3>
 <p>Format: <code>'repository-pattern:tag-pattern'</code>. Both sides are <b>regular expressions</b> (regex), a small pattern language.</p>
 <table><tr><th>Symbol</th><th>Meaning</th></tr>
 <tr><td><code>.</code></td><td>any one character</td></tr>
@@ -204,7 +271,7 @@ az acr task logs      --registry myregistry --name build-inference-api</pre>
 <tr><td><code>.*:.*</code></td><td><b>everything</b> in the registry. Dangerous</td></tr></table>
 <p>You can repeat the option: <code>--filter 'api:.*' --filter 'worker:.*'</code>. Put the filter in single quotes. Use <code>^</code> and <code>$</code> when you want an exact match.</p>
 
-<h3>7.4 --ago: how old</h3>
+<h3>--ago: how old</h3>
 <p>Selects items <b>last modified</b> more than this long ago. Units are <code>d</code> (days), <code>h</code> (hours) and <code>m</code> (minutes). There is no week, month or year unit.</p>
 <table><tr><th>Value</th><th>Meaning</th></tr>
 <tr><td><code>--ago 30d</code></td><td>older than 30 days</td></tr>
@@ -212,14 +279,14 @@ az acr task logs      --registry myregistry --name build-inference-api</pre>
 <tr><td><code>--ago 2d3h6m</code></td><td>older than 2 days, 3 hours, 6 minutes</td></tr>
 <tr><td><code>--ago 0d</code></td><td>any age, so <b>all</b> matches</td></tr></table>
 
-<h3>7.5 The three modes (most important for the exam)</h3>
+<h3>The three modes (most important for the exam)</h3>
 <table><tr><th>You write</th><th>Old matching tags</th><th>Old untagged images</th></tr>
 <tr><td>neither option</td><td>Deleted</td><td>Kept</td></tr>
 <tr><td><code>--untagged</code></td><td>Deleted</td><td>Deleted</td></tr>
 <tr><td><code>--untagged-only</code></td><td>Kept</td><td>Deleted</td></tr></table>
 <p><code>--untagged</code> means "untagged <b>too</b>". <code>--untagged-only</code> means "untagged and nothing else". With <code>--untagged-only</code>, <code>--filter</code> and <code>--ago</code> are optional; without a filter it checks all repositories.</p>
 
-<h3>7.6 Worked example</h3>
+<h3>Worked example</h3>
 <p>Repository inference-api contains:</p>
 <table><tr><th>Item</th><th>Age</th><th>Note</th></tr>
 <tr><td>tag v1.0.0</td><td>90 days</td><td></td></tr>
@@ -235,7 +302,7 @@ az acr task logs      --registry myregistry --name build-inference-api</pre>
 <tr><td><code>--ago 30d --keep 1</code></td><td>Of the two candidates, keeps the newer (v1.1.0) and deletes v1.0.0</td></tr></table>
 <p>v1.2.0 survives because it is locked. v2.0.0 and image B survive because they are too new.</p>
 
-<h3>7.7 --dry-run: always first</h3>
+<h3>--dry-run: always first</h3>
 <p>It prints what <b>would</b> be deleted and deletes nothing.</p>
 <ol>
 <li>Write the command with <code>--dry-run</code>.</li>
@@ -244,7 +311,7 @@ az acr task logs      --registry myregistry --name build-inference-api</pre>
 <li>When the list is right, run the same command without <code>--dry-run</code>.</li>
 </ol>
 
-<h3>7.8 Protecting images</h3>
+<h3>Protecting images</h3>
 <table><tr><th>Option</th><th>Effect</th></tr>
 <tr><td>Locked image (<code>write-enabled</code> or <code>delete-enabled</code> false)</td><td>Skipped by purge</td></tr>
 <tr><td><code>--include-locked</code></td><td>Unlocks and <b>deletes</b> locked matches. Very dangerous</td></tr>
@@ -255,12 +322,12 @@ az acr task logs      --registry myregistry --name build-inference-api</pre>
 <tr><td><code>--max-untagged-manifests N</code></td><td>Same as max-tags, for untagged images</td></tr></table>
 <p><code>--keep</code> cannot be combined with any min or max option.</p>
 
-<h3>7.9 Large cleanups</h3>
+<h3>Large cleanups</h3>
 <p>The time limit is 600 seconds for <code>az acr run</code> and 3600 seconds for a scheduled task. If it runs out, only part is deleted. Raise it with <code>--timeout</code>, which belongs to <code>az acr run</code>, not to purge. <code>--concurrency N</code> sets how many deletions run at once.</p>
 <pre>az acr run --registry myregistry --timeout 3600 \
   --cmd "acr purge --filter 'inference-api:.*' --untagged-only --ago 7d" /dev/null</pre>
 
-<h3>7.10 Run it automatically</h3>
+<h3>Run it automatically</h3>
 <pre># every Sunday at 01:00 UTC (07:00 in Dhaka)
 az acr task create --registry myregistry --name weekly-cleanup \
   --cmd "acr purge --filter 'inference-api:.*' --untagged-only --ago 7d" \
@@ -268,9 +335,18 @@ az acr task create --registry myregistry --name weekly-cleanup \
   --context /dev/null
 
 az acr task run       --registry myregistry --name weekly-cleanup   # run now (really deletes)
-az acr task list-runs --registry myregistry --name weekly-cleanup --output table</pre>
-
-<h3>7.11 Retention policy: the no-command alternative</h3>
+az acr task list-runs --registry myregistry --name weekly-cleanup --output table</pre><div class="warn"><h3>Correction to the module</h3>
+<p>The module says <code>acr purge --filter 'inference-api:.*' --untagged --ago 30d</code> removes untagged images. It also deletes <b>every unlocked tag</b> older than 30 days. The weekly <code>'.*:.*'</code> example does that across the whole registry. To remove only untagged images, use <code>--untagged-only</code>.</p></div><h3>Exam memory list</h3>
+<ul>
+<li>Test safely: <b>--dry-run</b></li>
+<li>Untagged only: <b>--untagged-only</b></li>
+<li>Tags and untagged: <b>--untagged</b></li>
+<li>Age: <b>--ago</b>. Which items: <b>--filter repo:tag</b></li>
+<li>Run once: <b>az acr run</b>. Repeat: <b>az acr task create --schedule</b></li>
+<li>No source files: <b>/dev/null</b></li>
+</ul>` },
+{ id: "retention", title: "Retention policy", html: r`
+<h3>Retention policy: the no-command alternative</h3>
 <p>A setting on the registry that removes untagged images automatically.</p>
 <pre>az acr config retention update --registry myregistry --status enabled --days 30 --type UntaggedManifests
 az acr config retention show   --registry myregistry</pre>
@@ -279,38 +355,31 @@ az acr config retention show   --registry myregistry</pre>
 <tr><td>Choose repositories</td><td>Yes, with --filter</td><td>No, whole registry</td></tr>
 <tr><td>Tier</td><td>Not limited to Premium</td><td>Premium only (preview)</td></tr>
 <tr><td>Older untagged images</td><td>Can delete them</td><td>Only images untagged after you enable it</td></tr></table>
-<p>The default is 7 days.</p>
-
-<div class="warn"><h3>Correction to the module</h3>
-<p>The module says <code>acr purge --filter 'inference-api:.*' --untagged --ago 30d</code> removes untagged images. It also deletes <b>every unlocked tag</b> older than 30 days. The weekly <code>'.*:.*'</code> example does that across the whole registry. To remove only untagged images, use <code>--untagged-only</code>.</p></div>
-
-<h3>7.12 Exam memory list</h3>
-<ul>
-<li>Test safely: <b>--dry-run</b></li>
-<li>Untagged only: <b>--untagged-only</b></li>
-<li>Tags and untagged: <b>--untagged</b></li>
-<li>Age: <b>--ago</b>. Which items: <b>--filter repo:tag</b></li>
-<li>Run once: <b>az acr run</b>. Repeat: <b>az acr task create --schedule</b></li>
-<li>No source files: <b>/dev/null</b></li>
-</ul>
-
-<h2>8. Other points worth knowing</h2>
-<ul>
-<li>The module's YAML example pushes <i>before</i> testing. To gate the push on tests, put <code>cmd</code> before <code>push</code>.</li>
-<li>A base image trigger needs the task to have built the image at least once. It follows stable tags, and in multi-stage builds only the runtime stage.</li>
-<li>Tracked base images: same ACR, another ACR, public Docker Hub, Microsoft Container Registry.</li>
-<li>Docker Content Trust cannot be newly enabled since 31 May 2026 and is removed on 31 March 2028. The replacement is Notary Project.</li>
-</ul>
-
-<h2>9. Last-minute memory list</h2>
-<ul>
-<li>Exact same image everywhere: <b>digest</b></li>
-<li>No Docker on the machine: <b>az acr build</b></li>
-<li>Patch in PyTorch base image: <b>base image trigger</b></li>
-<li>Stop delete and overwrite: <b>write-enabled false</b></li>
-<li>Replicate to regions, private endpoint: <b>Premium</b></li>
-<li>Trace to source: <b>Git commit SHA tag</b></li>
-</ul>`;
+<p>The default is 7 days.</p><h3>Wrong ideas the exam may offer</h3><table><tr><th>Wrong idea</th><th>Truth</th></tr><tr><td>Retention works on Basic</td><td>Premium only</td></tr><tr><td>It removes old tagged images</td><td>Only untagged manifests</td></tr><tr><td>It cleans images untagged before you enabled it</td><td>Only those untagged afterwards</td></tr></table>` },
+{ id: "tips", title: "Corrections and last-minute memory list", html: r`
+<ul><li>Exact same image everywhere: <b>digest</b></li><li>No Docker on the machine: <b>az acr build</b></li><li>Patch in base image: <b>base image trigger</b></li><li>Stop delete and overwrite: <b>write-enabled false</b></li><li>Regions or private endpoint: <b>Premium</b></li><li>Trace to source: <b>Git commit SHA tag</b></li><li>Untagged only: <b>--untagged-only</b></li></ul>
+<h3>Where the module needs care</h3><ul><li>Its acr purge example with --untagged also deletes tags.</li><li>Its YAML example pushes before testing.</li><li>Docker Content Trust is being retired.</li></ul>` },
+];
+const topicMap = {
+  intro: "c10",
+  tiers: "c07 c08 c09 c11 k01",
+  hierarchy: "c01 c02 c03 c15 x04",
+  artifacts: "c04 c05 c06 c12 c13 c14 k03",
+  access: "x01 x02 x03",
+  build: "t01 t02 t03 t05 t20 t23 t24",
+  context: "t04 t18",
+  cache: "t19",
+  run: "t12 t13 t17",
+  source: "t07 t08 t09",
+  baseimage: "t06 t21 t22 k02",
+  schedule: "t10 t11 t25",
+  multistep: "t14 t15 t16",
+  tagging: "g01 g07 g08 g20 g21 g23",
+  semver: "g02 g03 g04 g05 g06",
+  lock: "g09 g10 g11 g12 g22 k04",
+  purge: "g13 g14 g15 g16 g17 p01 p02 p03 p04 p05 p06 p07",
+  retention: "g18 g19",
+};
 
 const U1 = "Registry concepts", U2 = "ACR Tasks", U3 = "Tagging and lifecycle";
 const s = (id, unit, q, options, exp, code) => ({ id, unit, type: "single", q, options, answer: 0, exp, code });
@@ -434,12 +503,14 @@ s("k04",U3,"How should Contoso protect the release that is serving traffic?",["S
 ].map(q => Object.assign(q, { caseId: "contoso" })),
 ];
 
+Object.entries(topicMap).forEach(([t, ids]) => ids.split(" ").forEach(id => { const q = questions.find(x => x.id === id); if (q) q.topic = t; }));
+
 window.AI200.addModule({
   id: "01-acr",
   title: "Module 1: Store and manage containers in Azure Container Registry",
   domain: "containers",
   added: "2026-12-22",
-  notes,
+  topics,
   cases: { contoso: "Case study: Contoso runs an inference API on Azure Kubernetes Service in three regions. Requirements: (1) images are pulled from a nearby region; (2) the registry is reachable only through private endpoints; (3) application images rebuild when the PyTorch base image is patched; (4) every node runs an identical image; (5) the release serving traffic cannot be deleted or overwritten." },
   questions
 });

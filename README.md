@@ -22,7 +22,8 @@ then an exam run across all modules, then retry missed questions.
 - Aim at passing the exam (memory lists, traps, practice questions) and at later reference.
 
 ## Module format (for whoever adds one)
-`window.AI200.addModule({ id, title, domain, added, notes (HTML), cases, questions })`
+`window.AI200.addModule({ id, title, domain, added, topics [{id, title, html}], cases, questions })`
+Every question needs a `topic` id so that "Show answer" can teach it.
 with `domain` one of `containers`, `data`, `connect`, `secure`.
 Use `modules/01-acr/module.js` as the template and check facts against current Microsoft docs.
 

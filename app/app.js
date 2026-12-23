@@ -53,6 +53,14 @@ function score(it) {
 }
 const answered = it => it.q.type === "order" ? it.touched : Array.isArray(it.resp) ? (it.q.type === "multi" ? it.resp.length > 0 : it.resp.every(v => v !== null)) : it.resp !== null;
 
+function answerText(q) {
+  if (q.type === "single") return q.options[q.answer];
+  if (q.type === "multi") return q.answer.map(i => q.options[i]).join("; ");
+  if (q.type === "yesno") return q.statements.map(s => `${s[0]} ${s[1] ? "Yes" : "No"}`).join(" | ");
+  if (q.type === "dropdown") return q.blanks.map((b, i) => `(${i + 1}) ${b.options[b.answer]}`).join("  ");
+  return q.items.join(" → ");
+}
+
 /* ---------- drawing one question ---------- */
 function drawQuestion(box, it, reveal, redraw) {
   const q = it.q;
@@ -90,7 +98,13 @@ function drawQuestion(box, it, reveal, redraw) {
   }
   if (reveal) {
     const s = score(it);
-    h += `<div class="exp"><span class="${s === 1 ? "ok" : "bad"}">${s === 1 ? "Correct" : s > 0 ? "Partly correct" : answered(it) ? "Incorrect" : "Not answered"}</span><br>${esc(q.exp)}</div>`;
+    h += `<div class="exp"><span class="${s === 1 ? "ok" : "bad"}">${s === 1 ? "Correct" : s > 0 ? "Partly correct" : answered(it) ? "Incorrect" : "Not answered"}</span><br><b>Answer:</b> ${esc(answerText(q))}<br><b>Why:</b> ${esc(q.exp)}</div>`;
+    const t = (q.mod.topics || []).find(x => x.id === q.topic);
+    if (t) {
+      const live = box.id === "q";
+      h += `<details class="lesson" ${live ? "open" : ""}><summary>Learn this topic: ${esc(t.title)}</summary>${t.html}
+      ${live ? `<p><button data-ref="${q.mod.id}--${t.id}">Open in Study notes</button></p>` : ""}</details>`;
+    }
   }
   box.innerHTML = h;
   box.onchange = e => {
@@ -102,6 +116,7 @@ function drawQuestion(box, it, reveal, redraw) {
     redraw();
   };
   box.onclick = e => {
+    if (e.target.dataset.ref) { notes(e.target.dataset.ref); return; }
     if (e.target.dataset.mv) { const [p, d] = e.target.dataset.mv.split(",").map(Number); [it.resp[p], it.resp[p + d]] = [it.resp[p + d], it.resp[p]]; it.touched = true; redraw(); }
     else if (e.target.hasAttribute("data-keep")) { it.touched = true; redraw(); }
   };
@@ -180,8 +195,16 @@ function finish() {
   });
   scrollTo(0, 0);
 }
-function notes() {
-  main.innerHTML = `<p class="noprint"><button onclick="print()">Print or save as PDF</button></p>` + mods.map(m => `<div class="card"><h2>${esc(m.title)}</h2>${m.notes}</div>`).join("");
+// Study notes. "target" scrolls to one topic; a running practice session is kept.
+function notes(target) {
+  const back = exam && !exam.done;
+  const topics = m => m.topics || [];
+  main.innerHTML = `<p class="noprint row">${back ? `<button class="primary" id="back">← Back to question ${exam.i + 1}</button>` : ""}<button onclick="print()">Print or save as PDF</button></p>` +
+    mods.map(m => `<div class="card noprint"><h2>${esc(m.title)}</h2><p><b>Topics</b></p><ol>${topics(m).map(t => `<li><button class="link" data-go="${m.id}--${t.id}">${esc(t.title)}</button></li>`).join("")}</ol></div>` +
+      topics(m).map((t, n) => `<section class="card" id="${m.id}--${t.id}"><h2>${n + 1}. ${esc(t.title)}</h2>${t.html}</section>`).join("") + (m.notes || "")).join("");
+  if (back) $("back").onclick = () => show("run");
+  main.querySelectorAll("[data-go]").forEach(b => b.onclick = () => $(b.dataset.go).scrollIntoView());
+  if (typeof target === "string") $(target).scrollIntoView(); else scrollTo(0, 0);
 }
 function bank() {
   main.innerHTML = `<p class="noprint"><button onclick="print()">Print or save as PDF</button></p>`;
@@ -214,11 +237,12 @@ function history_() {
 function show(v) {
   ({ home, notes, bank, history: history_, run })[v]();
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.view === v));
-  scrollTo(0, 0);
+  if (v !== "notes") scrollTo(0, 0);
 }
 document.querySelector("nav").onclick = e => {
   const v = e.target.dataset.view;
   if (!v) return;
+  if (exam && !exam.done && exam.mode === "practice" && v === "notes") return show(v);
   if (exam && !exam.done) { if (!confirm("Leave this session? It will not be saved.")) return; clearInterval(timer); exam = null; }
   show(v);
 };
